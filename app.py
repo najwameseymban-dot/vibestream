@@ -74,6 +74,18 @@ st.markdown(
         background: rgba(0,0,0,0.3);
     }
 
+    .movie-title-card .movie-title {
+        font-weight: 600;
+        display: block;
+    }
+
+    .movie-title-card .movie-meta {
+        display: block;
+        margin-top: 3px;
+        font-size: 0.7rem;
+        color: #b0b0b0;
+    }
+
     /* Fixed Brand Title to remove auto-link */
     .brand-title {
         text-align: center;
@@ -128,17 +140,27 @@ movies, similarity = load_data()
 
 # ================= 4. API FUNCTIONS =================
 @st.cache_data(show_spinner=False)
-def fetch_poster(movie_id):
+def fetch_movie_details(movie_id):
+    """Fetch poster, release year, and genre(s) from TMDB in one call."""
     try:
         # Using st.secrets or hardcoded key for stability
         api_key = "8265bd1679663a7ea12ac168da84d2e8"
         url = f"https://api.themoviedb.org/3/movie/{movie_id}?api_key={api_key}"
         data = requests.get(url, timeout=3).json()
+
+        poster = "https://via.placeholder.com/500x750.png?text=No+Cover"
         if data.get("poster_path"):
-            return "https://image.tmdb.org/t/p/w500/" + data["poster_path"]
+            poster = "https://image.tmdb.org/t/p/w500/" + data["poster_path"]
+
+        release_date = data.get("release_date") or ""
+        year = release_date[:4] if release_date else "N/A"
+
+        genre_list = data.get("genres") or []
+        genre = ", ".join(g["name"] for g in genre_list[:2]) if genre_list else "N/A"
+
+        return poster, year, genre
     except Exception:
-        pass
-    return "https://via.placeholder.com/500x750.png?text=No+Cover"
+        return "https://via.placeholder.com/500x750.png?text=No+Cover", "N/A", "N/A"
 
 
 def recommend(movie):
@@ -152,9 +174,12 @@ def recommend(movie):
     recs = []
     for i in distances[1:11]:
         movie_id = movies.iloc[i[0]].movie_id
+        poster, year, genre = fetch_movie_details(movie_id)
         recs.append({
             "title": movies.iloc[i[0]].title,
-            "poster": fetch_poster(movie_id)
+            "poster": poster,
+            "year": year,
+            "genre": genre,
         })
     return recs
 
@@ -193,7 +218,12 @@ if movies is not None and similarity is not None:
             for movie in results:
                 html += f'<div class="movie-card">'
                 html += f'<img src="{movie["poster"]}" alt="{movie["title"]}">'
-                html += f'<div class="movie-title-card">{movie["title"]}</div>'
+                html += (
+                    '<div class="movie-title-card">'
+                    f'<span class="movie-title">{movie["title"]}</span>'
+                    f'<span class="movie-meta">{movie["year"]} • {movie["genre"]}</span>'
+                    '</div>'
+                )
                 html += f'</div>'
             html += "</div>"
 
