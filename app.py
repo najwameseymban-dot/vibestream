@@ -69,6 +69,26 @@ st.markdown(
         pointer-events: none;
     }
 
+    .movie-card {
+        position: relative;
+    }
+
+    .rating-badge {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        background: rgba(0, 0, 0, 0.75);
+        border: 1px solid rgba(255, 215, 0, 0.5);
+        border-radius: 6px;
+        padding: 2px 6px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: #ffd700;
+        display: flex;
+        align-items: center;
+        gap: 3px;
+    }
+
     .movie-title-card {
         padding: 8px 4px;
         font-size: 0.8rem;
@@ -190,7 +210,9 @@ def load_movie_metadata():
         meta["year"] = pd.to_datetime(meta["release_date"], errors="coerce").dt.year
         if "popularity" not in meta.columns:
             meta["popularity"] = 0
-        return meta[["id", "title", "genres_list", "year", "popularity"]]
+        if "vote_average" not in meta.columns:
+            meta["vote_average"] = 0
+        return meta[["id", "title", "genres_list", "year", "popularity", "vote_average"]]
     except Exception as e:
         st.warning(f"Filter genre/tahun tidak tersedia: {e}")
         return None
@@ -219,9 +241,12 @@ def fetch_movie_details(movie_id):
         genre_list = data.get("genres") or []
         genre = ", ".join(g["name"] for g in genre_list[:2]) if genre_list else "N/A"
 
-        return poster, year, genre
+        rating = data.get("vote_average")
+        rating = round(rating, 1) if isinstance(rating, (int, float)) else "N/A"
+
+        return poster, year, genre, rating
     except Exception:
-        return "https://via.placeholder.com/500x750.png?text=No+Cover", "N/A", "N/A"
+        return "https://via.placeholder.com/500x750.png?text=No+Cover", "N/A", "N/A", "N/A"
 
 
 def recommend(movie):
@@ -235,20 +260,21 @@ def recommend(movie):
     recs = []
     for i in distances[1:11]:
         movie_id = movies.iloc[i[0]].movie_id
-        poster, year, genre = fetch_movie_details(movie_id)
+        poster, year, genre, rating = fetch_movie_details(movie_id)
         recs.append({
             "title": movies.iloc[i[0]].title,
             "poster": poster,
             "year": year,
             "genre": genre,
+            "rating": rating,
         })
     return recs
 
 
 def fetch_poster_only(movie_id):
     """Small wrapper around fetch_movie_details() when only the poster is
-    needed (genre/year already known locally from the metadata CSV)."""
-    poster, _, _ = fetch_movie_details(movie_id)
+    needed (genre/year/rating already known locally from the metadata CSV)."""
+    poster, _, _, _ = fetch_movie_details(movie_id)
     return poster
 
 
@@ -316,8 +342,11 @@ if movies is not None and similarity is not None:
                     poster = fetch_poster_only(row["id"])
                     year_display = int(row["year"]) if pd.notna(row["year"]) else "N/A"
                     genre_display = ", ".join(row["genres_list"][:2]) if row["genres_list"] else "N/A"
+                    rating_val = row.get("vote_average")
+                    rating_display = f"{rating_val:.1f}" if pd.notna(rating_val) and rating_val > 0 else "N/A"
                     html += '<div class="movie-card">'
                     html += f'<img src="{poster}" alt="{row["title"]}">'
+                    html += f'<div class="rating-badge">⭐ {rating_display}</div>'
                     html += (
                         '<div class="movie-title-card">'
                         f'<span class="movie-title">{row["title"]}</span>'
