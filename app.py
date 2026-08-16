@@ -156,8 +156,26 @@ st.markdown(
         border: 1px solid rgba(138, 43, 226, 0.4);
         border-radius: 8px;
         padding: 10px 16px;
-        margin-bottom: 10px;
+        margin-bottom: 15px;
         text-align: center;
+        font-weight: 700;
+        font-size: 1rem;
+    }
+
+    /* Red "Generate Recommendations" button */
+    .st-key-generate_btn button {
+        background: linear-gradient(90deg, #ff4b4b, #ff6b6b) !important;
+        border: none !important;
+        color: white !important;
+        font-weight: 700 !important;
+        font-size: 0.95rem !important;
+        padding: 10px 0 !important;
+        min-height: 2.8rem !important;
+    }
+    .st-key-generate_btn button:hover {
+        filter: brightness(1.1);
+        border: none !important;
+        color: white !important;
     }
     </style>
     """,
@@ -287,82 +305,175 @@ if "result_limit" not in st.session_state:
     st.session_state.result_limit = 15
 if "last_filter" not in st.session_state:
     st.session_state.last_filter = None
+if "recommendations" not in st.session_state:
+    st.session_state.recommendations = None
+if "selected_movie_info" not in st.session_state:
+    st.session_state.selected_movie_info = None
 
 if movies is not None and similarity is not None:
 
     _, col_mid, _ = st.columns([0.5, 5, 0.5])
 
     with col_mid:
-        if movie_meta is None:
-            st.error("⚠️ File data/tmdb_5000_movies.csv tidak ditemukan, filter Genre/Tahun tidak dapat digunakan.")
-        else:
+        movie_titles = sorted(movies["title"].values)
+        selected_movie = st.selectbox(
+            "Cari judul film",
+            movie_titles,
+            index=None,
+            placeholder="Cari & pilih judul film...",
+            label_visibility="collapsed",
+        )
+
+        # Genre & Tahun stay pinned right under the search box so they never
+        # get pushed down by long result grids. They act as extra filters on
+        # top of the content-based recommendations.
+        all_genres, all_years = [], []
+        if movie_meta is not None:
             available_titles = set(movies["title"].values)
             filterable_meta = movie_meta[movie_meta["title"].isin(available_titles)]
-
             all_genres = sorted({g for glist in filterable_meta["genres_list"] for g in glist})
             all_years = sorted(
                 filterable_meta["year"].dropna().unique().astype(int).tolist(),
                 reverse=True,
             )
 
-            col_genre, col_year = st.columns(2)
-            with col_genre:
-                selected_genre = st.selectbox("Genre", ["Semua Genre"] + all_genres, index=0)
-            with col_year:
-                selected_year = st.selectbox("Tahun", ["Semua Tahun"] + [str(y) for y in all_years], index=0)
+        col_genre, col_year = st.columns(2)
+        with col_genre:
+            selected_genre = st.selectbox("Genre", ["Semua Genre"] + all_genres, index=0)
+        with col_year:
+            selected_year = st.selectbox("Tahun", ["Semua Tahun"] + [str(y) for y in all_years], index=0)
 
-            # Reset pagination whenever the filter changes
-            filter_key = (selected_genre, selected_year)
-            if st.session_state.last_filter != filter_key:
-                st.session_state.result_limit = 15
-                st.session_state.last_filter = filter_key
+        with st.container(key="generate_btn"):
+            generate_clicked = st.button("🚀 Generate Recommendations", use_container_width=True)
 
-            filtered_meta = filterable_meta
-            if selected_genre != "Semua Genre":
-                filtered_meta = filtered_meta[filtered_meta["genres_list"].apply(lambda g: selected_genre in g)]
-            if selected_year != "Semua Tahun":
-                filtered_meta = filtered_meta[filtered_meta["year"] == int(selected_year)]
+        if generate_clicked:
+            if selected_movie:
+                with st.spinner("Mencari film serupa..."):
+                    movie_row = movies[movies["title"] == selected_movie].iloc[0]
+                    poster, year, genre, rating = fetch_movie_details(movie_row.movie_id)
+                    st.session_state.selected_movie_info = {
+                        "title": selected_movie,
+                        "poster": poster,
+                        "year": year,
+                        "genre": genre,
+                        "rating": rating,
+                    }
 
-            # Most popular matches first
-            filtered_meta = filtered_meta.sort_values("popularity", ascending=False)
+                    recs = recommend(selected_movie)
+                    # Apply the pinned Genre/Tahun filters on top of the
+                    # content-based recommendations.
+                    filtered_recs = [
+                        r for r in recs
+                        if (selected_genre == "Semua Genre" or selected_genre in r["genre"])
+                        and (selected_year == "Semua Tahun" or str(r["year"]) == selected_year)
+                    ]
+                    st.session_state.recommendations = filtered_recs
+            elif selected_genre == "Semua Genre" and selected_year == "Semua Tahun":
+                st.warning("Silakan pilih judul film, atau pilih Genre/Tahun terlebih dahulu.")
 
+        # Whenever the title field is empty, always clear any leftover
+        # title-based results and switch to reactive Genre/Tahun browsing —
+        # no button click required, so there's no dependency on click order.
+        if not selected_movie:
+            st.session_state.selected_movie_info = None
+            st.session_state.recommendations = None
+
+        if st.session_state.selected_movie_info:
             st.write("---")
+            st.markdown('<div class="selected-banner">🎬 Film yang Kamu Pilih</div>', unsafe_allow_html=True)
+            sel = st.session_state.selected_movie_info
+            _, sel_col, _ = st.columns([2, 1, 2])
+            with sel_col:
+                sel_html = '<div class="movie-grid" style="grid-template-columns: 1fr;">'
+                sel_html += '<div class="movie-card">'
+                sel_html += f'<img src="{sel["poster"]}" alt="{sel["title"]}">'
+                sel_html += f'<div class="rating-badge">⭐ {sel["rating"]}</div>'
+                sel_html += (
+                    '<div class="movie-title-card">'
+                    f'<span class="movie-title">{sel["title"]}</span>'
+                    f'<span class="movie-meta">{sel["year"]} • {sel["genre"]}</span>'
+                    '</div>'
+                )
+                sel_html += '</div></div>'
+                st.markdown(sel_html, unsafe_allow_html=True)
 
-            if selected_genre == "Semua Genre" and selected_year == "Semua Tahun":
-                st.info("Pilih Genre dan/atau Tahun di atas untuk melihat rekomendasi film.")
-            elif filtered_meta.empty:
-                st.warning("⚠️ Tidak ada film yang cocok dengan Genre/Tahun tersebut.")
+        if st.session_state.recommendations is not None:
+            st.write("---")
+            if len(st.session_state.recommendations) == 0:
+                st.warning("⚠️ Tidak ada rekomendasi yang cocok dengan Genre/Tahun yang dipilih.")
             else:
-                st.caption(f"{len(filtered_meta)} film ditemukan untuk filter yang dipilih.")
-
-                page_df = filtered_meta.head(st.session_state.result_limit)
-
-                html = '<div class="movie-grid">'
-                for _, row in page_df.iterrows():
-                    poster = fetch_poster_only(row["id"])
-                    year_display = int(row["year"]) if pd.notna(row["year"]) else "N/A"
-                    genre_display = ", ".join(row["genres_list"][:2]) if row["genres_list"] else "N/A"
-                    rating_val = row.get("vote_average")
-                    rating_display = f"{rating_val:.1f}" if pd.notna(rating_val) and rating_val > 0 else "N/A"
-                    html += '<div class="movie-card">'
-                    html += f'<img src="{poster}" alt="{row["title"]}">'
-                    html += f'<div class="rating-badge">⭐ {rating_display}</div>'
-                    html += (
+                st.caption("Rekomendasi untuk kamu:")
+                rec_html = '<div class="movie-grid">'
+                for rec in st.session_state.recommendations:
+                    rec_html += '<div class="movie-card">'
+                    rec_html += f'<img src="{rec["poster"]}" alt="{rec["title"]}">'
+                    rec_html += f'<div class="rating-badge">⭐ {rec["rating"]}</div>'
+                    rec_html += (
                         '<div class="movie-title-card">'
-                        f'<span class="movie-title">{row["title"]}</span>'
-                        f'<span class="movie-meta">{year_display} • {genre_display}</span>'
+                        f'<span class="movie-title">{rec["title"]}</span>'
+                        f'<span class="movie-meta">{rec["year"]} • {rec["genre"]}</span>'
                         '</div>'
                     )
+                    rec_html += '</div>'
+                rec_html += '</div>'
+                st.markdown(rec_html, unsafe_allow_html=True)
+
+        # Reactive Genre/Tahun browsing: as soon as the title is empty and
+        # either filter is set, results appear immediately — no button needed.
+        if not selected_movie and (selected_genre != "Semua Genre" or selected_year != "Semua Tahun"):
+            if movie_meta is None:
+                st.error("⚠️ File data/tmdb_5000_movies.csv tidak ditemukan, filter Genre/Tahun tidak dapat digunakan.")
+            else:
+                filtered_meta = filterable_meta
+                if selected_genre != "Semua Genre":
+                    filtered_meta = filtered_meta[filtered_meta["genres_list"].apply(lambda g: selected_genre in g)]
+                if selected_year != "Semua Tahun":
+                    filtered_meta = filtered_meta[filtered_meta["year"] == int(selected_year)]
+
+                # Most popular matches first
+                filtered_meta = filtered_meta.sort_values("popularity", ascending=False)
+
+                # Reset pagination whenever the filter changes
+                filter_key = (selected_genre, selected_year)
+                if st.session_state.last_filter != filter_key:
+                    st.session_state.result_limit = 15
+                    st.session_state.last_filter = filter_key
+
+                st.write("---")
+
+                if filtered_meta.empty:
+                    st.warning("⚠️ Tidak ada film yang cocok dengan Genre/Tahun tersebut.")
+                else:
+                    st.caption(f"{len(filtered_meta)} film ditemukan untuk filter yang dipilih.")
+
+                    page_df = filtered_meta.head(st.session_state.result_limit)
+
+                    html = '<div class="movie-grid">'
+                    for _, row in page_df.iterrows():
+                        poster = fetch_poster_only(row["id"])
+                        year_display = int(row["year"]) if pd.notna(row["year"]) else "N/A"
+                        genre_display = ", ".join(row["genres_list"][:2]) if row["genres_list"] else "N/A"
+                        rating_val = row.get("vote_average")
+                        rating_display = f"{rating_val:.1f}" if pd.notna(rating_val) and rating_val > 0 else "N/A"
+                        html += '<div class="movie-card">'
+                        html += f'<img src="{poster}" alt="{row["title"]}">'
+                        html += f'<div class="rating-badge">⭐ {rating_display}</div>'
+                        html += (
+                            '<div class="movie-title-card">'
+                            f'<span class="movie-title">{row["title"]}</span>'
+                            f'<span class="movie-meta">{year_display} • {genre_display}</span>'
+                            '</div>'
+                        )
+                        html += '</div>'
                     html += '</div>'
-                html += '</div>'
 
-                st.markdown(html, unsafe_allow_html=True)
+                    st.markdown(html, unsafe_allow_html=True)
 
-                if len(filtered_meta) > st.session_state.result_limit:
-                    st.write("")
-                    if st.button("Muat Lebih Banyak", use_container_width=True):
-                        st.session_state.result_limit += 15
-                        st.rerun()
+                    if len(filtered_meta) > st.session_state.result_limit:
+                        st.write("")
+                        if st.button("Muat Lebih Banyak", use_container_width=True):
+                            st.session_state.result_limit += 15
+                            st.rerun()
 
 else:
     st.error("⚠️ System Error: Data files not found.")
