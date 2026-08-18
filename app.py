@@ -66,6 +66,10 @@ st.markdown(
 
     .movie-card img {
         width: 100%;
+        aspect-ratio: 2 / 3;
+        object-fit: cover;
+        object-position: center top;
+        display: block;
         pointer-events: none;
     }
 
@@ -94,15 +98,27 @@ st.markdown(
         font-size: 0.8rem;
         text-align: center;
         background: rgba(0,0,0,0.3);
+        min-height: 72px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
     }
 
     .movie-title-card .movie-title {
         font-weight: 600;
-        display: block;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .movie-title-card .movie-meta {
-        display: block;
+        display: -webkit-box;
+        -webkit-line-clamp: 1;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        text-overflow: ellipsis;
         margin-top: 3px;
         font-size: 0.7rem;
         color: #b0b0b0;
@@ -262,9 +278,69 @@ def fetch_movie_details(movie_id):
         rating = data.get("vote_average")
         rating = round(rating, 1) if isinstance(rating, (int, float)) else "N/A"
 
-        return poster, year, genre, rating
+        overview = data.get("overview") or "Sinopsis tidak tersedia."
+
+        return poster, year, genre, rating, overview
     except Exception:
-        return "https://via.placeholder.com/500x750.png?text=No+Cover", "N/A", "N/A", "N/A"
+        return (
+            "https://via.placeholder.com/500x750.png?text=No+Cover",
+            "N/A",
+            "N/A",
+            "N/A",
+            "Sinopsis tidak tersedia.",
+        )
+
+
+@st.cache_data(show_spinner=False)
+def fetch_movie_cast(movie_id, limit=6):
+    """Fetch the top-billed cast (name, character, photo) for a movie."""
+    try:
+        api_key = "8265bd1679663a7ea12ac168da84d2e8"
+        url = f"https://api.themoviedb.org/3/movie/{movie_id}/credits?api_key={api_key}"
+        data = requests.get(url, timeout=3).json()
+
+        cast = []
+        for c in (data.get("cast") or [])[:limit]:
+            photo = (
+                "https://image.tmdb.org/t/p/w300" + c["profile_path"]
+                if c.get("profile_path")
+                else "https://via.placeholder.com/300x450.png?text=No+Photo"
+            )
+            cast.append({
+                "name": c.get("name") or "N/A",
+                "character": c.get("character") or "N/A",
+                "photo": photo,
+            })
+        return cast
+    except Exception:
+        return []
+
+
+@st.dialog("🎬 Detail Film", width="large")
+def show_movie_dialog(movie):
+    """Popup showing full overview and top cast for a movie."""
+    col_poster, col_info = st.columns([1, 2])
+    with col_poster:
+        st.image(movie["poster"], use_container_width=True)
+    with col_info:
+        st.markdown(f"### {movie['title']}")
+        st.markdown(f"⭐ **{movie['rating']}**  ·  📅 {movie['year']}  ·  🎭 {movie['genre']}")
+        st.write(movie.get("overview") or "Sinopsis tidak tersedia.")
+
+    st.markdown("---")
+    st.markdown("#### 🎭 Pemeran Utama")
+
+    with st.spinner("Memuat data pemeran..."):
+        cast = fetch_movie_cast(movie["movie_id"])
+
+    if cast:
+        cast_cols = st.columns(len(cast))
+        for c_col, actor in zip(cast_cols, cast):
+            with c_col:
+                st.image(actor["photo"], use_container_width=True)
+                st.caption(f"**{actor['name']}**  \nsebagai *{actor['character']}*")
+    else:
+        st.caption("Data pemeran tidak tersedia.")
 
 
 def recommend(movie):
@@ -278,13 +354,15 @@ def recommend(movie):
     recs = []
     for i in distances[1:11]:
         movie_id = movies.iloc[i[0]].movie_id
-        poster, year, genre, rating = fetch_movie_details(movie_id)
+        poster, year, genre, rating, overview = fetch_movie_details(movie_id)
         recs.append({
             "title": movies.iloc[i[0]].title,
+            "movie_id": movie_id,
             "poster": poster,
             "year": year,
             "genre": genre,
             "rating": rating,
+            "overview": overview,
         })
     return recs
 
@@ -292,7 +370,7 @@ def recommend(movie):
 def fetch_poster_only(movie_id):
     """Small wrapper around fetch_movie_details() when only the poster is
     needed (genre/year/rating already known locally from the metadata CSV)."""
-    poster, _, _, _ = fetch_movie_details(movie_id)
+    poster, _, _, _, _ = fetch_movie_details(movie_id)
     return poster
 
 
@@ -350,13 +428,15 @@ if movies is not None and similarity is not None:
             if selected_movie:
                 with st.spinner("Mencari film serupa..."):
                     movie_row = movies[movies["title"] == selected_movie].iloc[0]
-                    poster, year, genre, rating = fetch_movie_details(movie_row.movie_id)
+                    poster, year, genre, rating, overview = fetch_movie_details(movie_row.movie_id)
                     st.session_state.selected_movie_info = {
                         "title": selected_movie,
+                        "movie_id": movie_row.movie_id,
                         "poster": poster,
                         "year": year,
                         "genre": genre,
                         "rating": rating,
+                        "overview": overview,
                     }
 
                     recs = recommend(selected_movie)
@@ -396,6 +476,9 @@ if movies is not None and similarity is not None:
                 )
                 sel_html += '</div></div>'
                 st.markdown(sel_html, unsafe_allow_html=True)
+                st.write("")
+                if st.button("🔍 Overview & Cast", key="sel_detail_btn", use_container_width=True):
+                    show_movie_dialog(sel)
 
         if st.session_state.recommendations is not None:
             st.write("---")
@@ -403,20 +486,25 @@ if movies is not None and similarity is not None:
                 st.warning("⚠️ Tidak ada rekomendasi yang cocok dengan Genre/Tahun yang dipilih.")
             else:
                 st.caption("Rekomendasi untuk kamu:")
-                rec_html = '<div class="movie-grid">'
-                for rec in st.session_state.recommendations:
-                    rec_html += '<div class="movie-card">'
-                    rec_html += f'<img src="{rec["poster"]}" alt="{rec["title"]}">'
-                    rec_html += f'<div class="rating-badge">⭐ {rec["rating"]}</div>'
-                    rec_html += (
-                        '<div class="movie-title-card">'
-                        f'<span class="movie-title">{rec["title"]}</span>'
-                        f'<span class="movie-meta">{rec["year"]} • {rec["genre"]}</span>'
-                        '</div>'
-                    )
-                    rec_html += '</div>'
-                rec_html += '</div>'
-                st.markdown(rec_html, unsafe_allow_html=True)
+                recs_list = st.session_state.recommendations
+                for row_start in range(0, len(recs_list), 5):
+                    row_items = recs_list[row_start:row_start + 5]
+                    rec_cols = st.columns(5)
+                    for i, rec in enumerate(row_items):
+                        idx = row_start + i
+                        with rec_cols[i]:
+                            card_html = (
+                                '<div class="movie-card">'
+                                f'<img src="{rec["poster"]}" alt="{rec["title"]}">'
+                                f'<div class="rating-badge">⭐ {rec["rating"]}</div>'
+                                '<div class="movie-title-card">'
+                                f'<span class="movie-title">{rec["title"]}</span>'
+                                f'<span class="movie-meta">{rec["year"]} • {rec["genre"]}</span>'
+                                '</div></div>'
+                            )
+                            st.markdown(card_html, unsafe_allow_html=True)
+                            if st.button("🔍 Overview & Cast", key=f"rec_detail_{idx}", use_container_width=True):
+                                show_movie_dialog(rec)
 
         # Reactive Genre/Tahun browsing: as soon as the title is empty and
         # either filter is set, results appear immediately — no button needed.
@@ -448,26 +536,40 @@ if movies is not None and similarity is not None:
 
                     page_df = filtered_meta.head(st.session_state.result_limit)
 
-                    html = '<div class="movie-grid">'
-                    for _, row in page_df.iterrows():
-                        poster = fetch_poster_only(row["id"])
-                        year_display = int(row["year"]) if pd.notna(row["year"]) else "N/A"
-                        genre_display = ", ".join(row["genres_list"][:2]) if row["genres_list"] else "N/A"
-                        rating_val = row.get("vote_average")
-                        rating_display = f"{rating_val:.1f}" if pd.notna(rating_val) and rating_val > 0 else "N/A"
-                        html += '<div class="movie-card">'
-                        html += f'<img src="{poster}" alt="{row["title"]}">'
-                        html += f'<div class="rating-badge">⭐ {rating_display}</div>'
-                        html += (
-                            '<div class="movie-title-card">'
-                            f'<span class="movie-title">{row["title"]}</span>'
-                            f'<span class="movie-meta">{year_display} • {genre_display}</span>'
-                            '</div>'
-                        )
-                        html += '</div>'
-                    html += '</div>'
+                    page_rows = list(page_df.iterrows())
+                    for row_start in range(0, len(page_rows), 5):
+                        row_items = page_rows[row_start:row_start + 5]
+                        browse_cols = st.columns(5)
+                        for i, (_, row) in enumerate(row_items):
+                            pos = row_start + i
+                            poster = fetch_poster_only(row["id"])
+                            year_display = int(row["year"]) if pd.notna(row["year"]) else "N/A"
+                            genre_display = ", ".join(row["genres_list"][:2]) if row["genres_list"] else "N/A"
+                            rating_val = row.get("vote_average")
+                            rating_display = f"{rating_val:.1f}" if pd.notna(rating_val) and rating_val > 0 else "N/A"
 
-                    st.markdown(html, unsafe_allow_html=True)
+                            with browse_cols[i]:
+                                card_html = (
+                                    '<div class="movie-card">'
+                                    f'<img src="{poster}" alt="{row["title"]}">'
+                                    f'<div class="rating-badge">⭐ {rating_display}</div>'
+                                    '<div class="movie-title-card">'
+                                    f'<span class="movie-title">{row["title"]}</span>'
+                                    f'<span class="movie-meta">{year_display} • {genre_display}</span>'
+                                    '</div></div>'
+                                )
+                                st.markdown(card_html, unsafe_allow_html=True)
+                                if st.button("🔍 Overview & Cast", key=f"browse_detail_{row['id']}_{pos}", use_container_width=True):
+                                    _, _, _, _, full_overview = fetch_movie_details(row["id"])
+                                    show_movie_dialog({
+                                        "title": row["title"],
+                                        "movie_id": row["id"],
+                                        "poster": poster,
+                                        "year": year_display,
+                                        "genre": genre_display,
+                                        "rating": rating_display,
+                                        "overview": full_overview,
+                                    })
 
                     if len(filtered_meta) > st.session_state.result_limit:
                         st.write("")
